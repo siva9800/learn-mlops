@@ -1,136 +1,81 @@
-# Learn MLOps: Operate AI as Infrastructure
+# Learn MLOps: run TE Kart's models in production
 
-> **A separate course for a separate batch.** This is not a DevOps module and it is not a machine learning course. It is for the engineer who already knows Docker, Kubernetes, Terraform and CI/CD, and now has to make models run in production: serve them, put them on GPUs, pay for them sensibly, monitor them, gate them in a pipeline, and keep an AI agent from doing damage.
+You already run TE Kart on EKS with Terraform, Helm, CI/CD and Argo CD. In this course TE Kart gets two machine learning features, and you are the engineer who has to train them repeatably, ship them safely, put them on GPUs, keep the bill under control, notice when they go wrong, and stop an AI assistant from doing damage.
 
-This document is the course design. It defines the audience, the positioning, the sixteen lessons, what each one builds, and what a graduate can claim. Lesson notes are authored against it, one day at a time, in the same house style as the DevOps Masterclass.
+This is not a data science course. We train only small, simple models, and only so you understand what you are operating. It is also not AIOps (using AI to run operations); that belongs to the AI Era course.
+
+**Status:** curriculum v0.2 draft (December 2026). Day notes are not written yet. The full day-by-day plan is in [CURRICULUM.md](CURRICULUM.md).
 
 ---
 
-## Positioning, and one decision made on purpose
+## The two features you will operate
 
-**MLOps, not AIOps.** They sound alike and are different jobs. MLOps is operating models as infrastructure: serving, accelerators, pipelines, registries, drift, cost. AIOps is using AI to run operations: incident copilots, anomaly detection, agents in ops. In 2026 postings, about 12 percent of DevOps roles require MLOps or LLM infrastructure skills, and they are the highest-paid slice. Almost nobody posts an "AIOps engineer" role; it is a capability inside SRE tooling. So AIOps lives as [Day 7 of the SRE module](../../DevOps/learn-sre/day07-aiops-and-game-day/notes.md), and this course is MLOps and LLMOps.
+| Feature | What it does | Kind of ML | How it fails |
+|---|---|---|---|
+| **TE Kart Forecast** | Predicts units sold per product for the next 7 days, so the operations dashboard can say "reorder soon" | Classical, tabular, CPU, nightly batch | A festival sale week arrives and the model keeps predicting a normal week (drift) |
+| **Ask TE Kart** | A shopping assistant on the storefront: answers product questions from the catalogue and checks order status and stock | LLM with RAG (pgvector) and tools (an agent), hosted model first, then an open model on vLLM on GPUs | Slow answers, wrong answers, a cost spike, a product review carrying a prompt injection |
 
-**Operators, not data scientists.** The [machine learning course](../../machine-learning/) teaches how models work: regression to transformers. It is a separate track and an optional prerequisite here. This course does not teach backpropagation. It teaches what happens after someone else trained the model and handed it to you.
-
-**Infrastructure is the deliverable.** A RAG chatbot is an AI engineer's portfolio piece. In this course the deliverable is the platform it runs on: the serving, the accelerator scheduling, the objective, the cost ceiling, the pipeline. Same project, different thing graded.
+MLflow tracks both: the forecast's experiments and models, and the assistant's prompts, traces and evaluations.
 
 ```mermaid
 flowchart LR
-    ML["Machine learning course<br/>how models work<br/>(separate track, optional)"] -.-> M
-    D["DevOps Masterclass<br/>Docker, K8s, Terraform, CI/CD<br/>(required)"] --> M["This course<br/>operate models as infrastructure"]
-    M --> J["MLOps / AI infrastructure / platform roles<br/>the 12 percent that pays most"]
-    style M fill:#844fff,color:#fff
-    style J fill:#2e7d32,color:#fff
+    DB[("TE Kart PostgreSQL<br/>orders, products, pgvector")] --> EX["Nightly extract<br/>to S3 (DVC)"]
+    EX --> PIPE["Training pipeline<br/>Argo Workflows"]
+    PIPE --> REG["MLflow<br/>models, prompts, traces"]
+    REG --> GATE{"Eval gate<br/>in CI"}
+    GATE -->|pass| GITOPS["GitOps PR<br/>Argo CD"]
+    GITOPS --> BATCH["Forecast<br/>batch + KServe"]
+    GITOPS --> LLM["Ask TE Kart<br/>AI gateway, inference routing,<br/>vLLM on GPU"]
+    BATCH --> MON["Monitoring<br/>drift, quality, cost"]
+    LLM --> MON
+    MON -->|drift| PIPE
 ```
 
 ---
 
-## Who this is for
+## Who it is for
 
-- **Graduates of the DevOps Masterclass** who want the differentiator.
-- **Working DevOps, platform and cloud engineers** whose company just said "we need to run this model" and handed it to them.
-- **Not** for people who have never used Kubernetes. That is a hard prerequisite, not a suggestion.
+| Way in | Days | Who |
+|---|---|---|
+| **Full course** | [DevOps Core](https://github.com/siva9800/learn-devops/blob/devops-core/CURRICULUM.md) C01-C65 + Python block (5 days) + MLOps track M01-M41 = **111 days** | Freshers and career switchers |
+| **MLOps track only** | Python block (if needed) + M01-M41 = **41-46 days** | DevOps Core graduates and working DevOps, cloud and platform engineers |
 
-## Format
-
-- Live online cohort, 16 lessons over 6 to 8 weeks at 8 to 10 hours a week.
-- One system carried through the whole course, extending the snapvault project with a model-serving platform.
-- Real cloud cost is unavoidable in the GPU lessons. The course is designed around scale-to-zero and spot capacity so a student's total spend stays under a stated ceiling, and every GPU lab says exactly what to tear down and when.
+For the track-only batch, you should already be able to do these without help: Docker images and Compose, Kubernetes workloads and autoscaling, Helm, Gateway API, EKS with Pod Identity and Karpenter, Terraform modules, GitHub Actions with OIDC to AWS, and Argo CD. [CURRICULUM.md](CURRICULUM.md) section 1 maps each one to the DevOps Core days that teach it.
 
 ---
 
-## Course roadmap (16 lessons, 4 parts)
+## The course, module by module
 
-```mermaid
-flowchart LR
-    P1["Part 1<br/>Foundations<br/>for operators"] --> P2["Part 2<br/>The model<br/>lifecycle"]
-    P2 --> P3["Part 3<br/>LLMs and<br/>accelerators"]
-    P3 --> P4["Part 4<br/>Production and<br/>governance"]
-    style P1 fill:#1565c0,color:#fff
-    style P3 fill:#844fff,color:#fff
-    style P4 fill:#2e7d32,color:#fff
-```
-
-### Part 1 - Foundations for operators
-
-| Day | Topic | What you learn | What you build |
+| Module | Days | Topic | You finish with |
 |---|---|---|---|
-| Day 1 | **What MLOps Actually Is** | The production ML loop, why models are not just code, what breaks that never breaks in a web app, and the roles around you | A map of the snapvault platform with every place a model could sit |
-| Day 2 | **Just Enough ML for Operators** | Model artifacts, inference versus training, batch versus online, embeddings, what drift is and why it is silent, reading an evaluation report without a statistics degree | Run inference on a downloaded model, locally, and read its metadata |
-| Day 3 | **Python and FastAPI for Serving** | The Python an operator needs, a serving endpoint, request validation, concurrency, why Python's global interpreter lock matters for inference | A containerised prediction API with health and metrics endpoints |
-| Day 4 | **Data and Feature Pipelines** | Data versioning with DVC, feature pipelines, schemas and validation, lineage, the feature store idea and when you do not need one | Versioned training data with a validation gate in CI |
+| 1 | M01-M06 | MLOps foundations for operators | A forecast you trained yourself, reproducible, on versioned and validated data |
+| 2 | M07-M12 | Experiments, registry and training pipelines | MLflow on EKS, a model registry with promotion rules, a scheduled Argo Workflows pipeline behind Kueue |
+| 3 | M13-M19 | Serving and CI/CD for models | Batch and online serving, KServe, canary and shadow rollouts, an eval gate that blocks a worse model, GitOps deploys |
+| 4 | M20-M22 | Monitoring models and drift | Dashboards, a drift alert you trigger with a festival week, a model incident runbook |
+| 5 | M23-M32 | LLMs, GPUs and inference at scale | An AI gateway, GPU nodes that scale from zero, DRA, vLLM, inference-aware routing, KEDA autoscaling, a cost per million tokens you measured, RAG, MCP tools, eval gates for prompts |
+| 6 | M33-M37 | Operating AI safely in production | LLM monitoring and SLOs, red-teaming and hardening, human approval for risky actions, a golden path with policy |
+| 7 | M38-M41 | Final project and defence | TE Kart's AI platform in two environments, defended live while a failure is injected |
 
-### Part 2 - The model lifecycle
-
-| Day | Topic | What you learn | What you build |
-|---|---|---|---|
-| Day 5 | **Experiment Tracking and the Model Registry** | MLflow tracking, parameters and artifacts, the registry, stages and promotion, model lineage, why "which model is in prod" must be answerable in one query | MLflow on EKS with a registered model and a promotion rule |
-| Day 6 | **Training Pipelines as Workflows** | Argo Workflows, DAGs, retries and caching, scheduled retraining, resource requests for training jobs, cost of a training run | A retraining pipeline that runs on a schedule and registers its output |
-| Day 7 | **Packaging and Serving Models** | Serving options from FastAPI to KServe, model loading and warm-up, batching, versioned endpoints, canary and shadow deployment of a model | Two model versions behind one endpoint, with traffic split |
-| Day 8 | **CI/CD for Models** | Tests for models, evaluation gates that block a bad model, reproducibility, rollback of a model as easily as an image, GitOps for model versions | A pipeline where a model that scores below threshold cannot ship |
-
-### Part 3 - LLMs and accelerators
-
-| Day | Topic | What you learn | What you build |
-|---|---|---|---|
-| Day 9 | **GPUs on Kubernetes** | Device plugins, the NVIDIA GPU Operator, node pools, scheduling, sharing with MIG and time-slicing, DCGM metrics into Prometheus, why an idle GPU is the most expensive thing you own | A GPU node pool on EKS that scales from zero and reports utilisation |
-| Day 10 | **Serving Large Language Models** | vLLM, continuous batching, KV cache, quantisation trade-offs, the new units: time to first token, tokens per second, queue depth | An open model served by vLLM behind your own API on the GPU pool |
-| Day 11 | **Cost per Million Tokens** | The arithmetic of inference cost, right-sizing, autoscaling on queue depth, scale-to-zero, spot capacity and interruption handling, managed versus self-hosted break-even | A cost dashboard and an autoscaler that hits a stated cost ceiling |
-| Day 12 | **RAG and Agent Systems in Production** | Operating a vector database, embedding pipelines, prompt versioning, evaluations as release gates, tracing an LLM call, tool-calling agents as workloads | A RAG service on the platform with versioned prompts and an eval gate |
-| Day 13 | **Monitoring Models and LLMs** | Data drift and concept drift, data quality monitors, output quality evaluation in production, hallucination signals, latency and cost SLOs for AI services, alerting on them | Drift and quality monitors with an alert on a real degradation you cause |
-
-### Part 4 - Production and governance
-
-| Day | Topic | What you learn | What you build |
-|---|---|---|---|
-| Day 14 | **Securing AI Systems** | Prompt injection as a supply chain threat, agent containment with least privilege and human checkpoints, model supply chain and provenance, personal data in training and in prompts, the model as an attack surface | A red-team exercise against a classmate's agent, then hardening your own |
-| Day 15 | **The ML Platform and Golden Paths** | Internal ML platforms, a template that produces a compliant model service, policy that rejects anything that skips it, multi-tenancy on shared accelerators, showback of cost per team | A service template another student ships through in under an hour |
-| Day 16 | **Capstone: A Model-Serving Platform** | Own it end to end and defend it live | See below |
+Modules 1-4 are classical MLOps on TE Kart Forecast. Modules 5-6 are LLMOps on Ask TE Kart. Module 7 runs both.
 
 ---
 
-## The capstone
+## How every day works
 
-Extend snapvault with a model-serving platform, in two environments, everything from code:
-
-- A model served on an accelerator pool that scales to zero, behind your own API
-- A stated latency objective and a stated cost per million tokens, with the dashboard that shows both
-- A pipeline that cannot ship a model that fails its evaluation gate
-- Drift and quality monitoring with a working alert
-- An agent in the pipeline with a documented, provable blast radius
-- A postmortem from a failure the instructor injects during the defence
-
-The defence is a 45-minute live session. A failure is injected while the student explains the system. Then: what does this cost at a hundred times the traffic, and what breaks first. The recording is the portfolio piece.
+- Notes, quiz, lab and assignment, with a `check:` command for every lab step.
+- **Prove it:** every day ends with real output that shows the result.
+- **Numbers, not adjectives:** a model claim comes with a metric against a baseline, a serving claim with a latency percentile, a GPU claim with a cost.
+- **Break it on purpose:** every module ends with injected failures and a written root-cause analysis.
+- **Cost ceiling:** every GPU lab states the instance, the expected time and the teardown. Scale-to-zero is the default. Without GPU quota, each GPU lab has a CPU fallback with a small model.
 
 ---
 
-## What a graduate can claim
+## What is in this repository
 
-- Serve classical and large language models in production on Kubernetes
-- Schedule, share and pay for GPUs deliberately, with utilisation and cost on a dashboard
-- Build training and retraining pipelines with tracking, a registry and promotion rules
-- Gate model releases on evaluation, and roll a model back like an image
-- Monitor drift, data quality and output quality, and alert on them
-- Operate RAG and agent systems as workloads, with versioned prompts and evaluation gates
-- Contain an AI agent with least privilege, human checkpoints and audit trails
-- Run an internal ML platform with golden paths and cost showback
-
-That combination is the most in-demand and least crowded skill set of 2026, and it is built entirely on the DevOps skills the student already has.
-
----
-
-## What dates fastest, and what will not
-
-The serving runtimes, scheduler choices and accelerator sharing strategies in Part 3 have roughly a six-month shelf life on specifics. Rewrite those labs twice a year. The concepts underneath, scheduling a scarce resource, measuring saturation, paying for idle capacity, gating on evaluation, are stable. Day 14 dates fastest of all, because the attacks are new; treat its tooling as disposable and its threat model as durable.
-
----
-
-## Authoring status
-
-| Part | Status |
+| File | What it is |
 |---|---|
-| Course design (this document) | Complete |
-| Days 1 to 16 notes | To be authored, one per lesson, in the DevOps Masterclass house style |
-| Capstone rubric | To be authored alongside Day 16 |
+| [CURRICULUM.md](CURRICULUM.md) | The day-by-day plan, M01-M41, with labs and "prove it" checks for every day |
+| [PATTERNS-2026.md](PATTERNS-2026.md) | The industry research behind the serving and GPU modules, with sources marked primary or secondary, and a dated tool version snapshot. Refreshed every six months |
+| `dayNN-slug/notes.md` | Day notes, added one day at a time (none yet) |
 
-Prerequisite modules are complete: the [DevOps Masterclass](../../DevOps/README.md), and for the optional theory track, the [machine learning course](../../machine-learning/README.md).
+Versions and prices are checked on the day each note is written, against official sources. They are not fixed in the curriculum.
